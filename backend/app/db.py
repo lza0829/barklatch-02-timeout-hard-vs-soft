@@ -26,6 +26,24 @@ def db():
         conn.close()
 
 
+@contextmanager
+def tx():
+    """写事务：BEGIN IMMEDIATE 先把写锁拿满，超时闸与扳闩收口在同一事务里收口。
+
+    任一语句抛错则整体回滚到事务前快照（扳前快照），不会留下半截开窗/半条缺口。
+    """
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
@@ -36,7 +54,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
           latch_state TEXT NOT NULL DEFAULT '开闩',
           feed_generation INTEGER NOT NULL DEFAULT 1,
           last_feed_at TEXT,
-          note TEXT
+          note TEXT,
+          settled_due_at TEXT,
+          settled_arm TEXT
         );
         CREATE TABLE IF NOT EXISTS feed_ticks (
           id INTEGER PRIMARY KEY,
@@ -93,5 +113,43 @@ def init_schema(conn: sqlite3.Connection) -> None:
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS gate_runs (
+          id INTEGER PRIMARY KEY,
+          board_id INTEGER NOT NULL,
+          evaluated_at TEXT NOT NULL,
+          due_at TEXT,
+          timeout_sec INTEGER NOT NULL,
+          arm TEXT NOT NULL,
+          overdue INTEGER NOT NULL,
+          outcome TEXT NOT NULL,
+          latch_before TEXT NOT NULL,
+          latch_after TEXT NOT NULL,
+          counts_as_open INTEGER NOT NULL,
+          write_allowed INTEGER NOT NULL,
+          miss_ledger_id INTEGER,
+          window_id INTEGER,
+          detail TEXT,
+          FOREIGN KEY(board_id) REFERENCES boards(id)
+        );
+        CREATE TABLE IF NOT EXISTS board_timeout_history (
+          id INTEGER PRIMARY KEY,
+          board_id INTEGER NOT NULL,
+          timeout_sec INTEGER NOT NULL,
+          at TEXT NOT NULL,
+          reason TEXT,
+          FOREIGN KEY(board_id) REFERENCES boards(id)
+        );
         """
     )
+    _migrate(conn)
+
+
+def _columns(conn, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _migrate(conn) -> None:
+    board_cols = _columns(conn, "boards")
+    for col in ("settled_due_at", "settled_arm"):
+        if col not in board_cols:
+            conn.execute(f"ALTER TABLE boards ADD COLUMN {col} TEXT")

@@ -1,7 +1,8 @@
 from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from app.db import db
+from app.db import db, tx
+from app.services import gate
 from app.services.common import emit, now_iso, row_to_dict, rows_to_list
 
 router = APIRouter(tags=["板卡册"])
@@ -13,10 +14,18 @@ class BoardIn(BaseModel):
     note: str = ""
 
 
+class TimeoutIn(BaseModel):
+    timeout_sec: int = Field(ge=1, le=120)
+    reason: str = "人工改超时"
+
+
 @router.get("/板卡")
 def list_boards():
-    with db() as conn:
-        return rows_to_list(conn.execute("SELECT * FROM boards ORDER BY id").fetchall())
+    with tx() as conn:
+        # 读前先按当前臂结算：板卡册不得显示「已到点却仍开闩」的旧口径。
+        gate.settle_all(conn)
+        boards = conn.execute("SELECT * FROM boards ORDER BY id").fetchall()
+        return [gate.project_board(conn, b) for b in boards]
 
 
 @router.post("/板卡")
@@ -31,12 +40,33 @@ def create_board(body: BoardIn):
         return row_to_dict(conn.execute("SELECT * FROM boards WHERE id=?", (bid,)).fetchone())
 
 
-@router.post("/板卡/{board_id}/撤册")
-def retire_board(board_id: int):
-    with db() as conn:
+@router.post("/板卡/{board_id}/超时")
+def set_timeout(board_id: int, body: TimeoutIn):
+    """改超时阈值与超时收口同一事务：新阈值一旦使板到点，立即按当前臂收口。
+
+    并发「改超时 + 扳闩」由 BEGIN IMMEDIATE 串行化，绝不走出两套结局。
+    """
+    with tx() as conn:
         b = conn.execute("SELECT * FROM boards WHERE id=?", (board_id,)).fetchone()
         if not b:
             raise HTTPException(404, "板不存在")
+        conn.execute(
+            "INSERT INTO board_timeout_history(board_id, timeout_sec, at, reason) VALUES (?,?,?,?)",
+            (board_id, body.timeout_sec, now_iso(), body.reason),
+        )
+        conn.execute("UPDATE boards SET timeout_sec=? WHERE id=?", (body.timeout_sec, board_id))
+        settled = gate.settle_board(conn, board_id)
+        board = conn.execute("SELECT * FROM boards WHERE id=?", (board_id,)).fetchone()
+        return {"board": gate.project_board(conn, board), "settled": settled}
+
+
+@router.post("/板卡/{board_id}/撤册")
+def retire_board(board_id: int):
+    with tx() as conn:
+        b = conn.execute("SELECT * FROM boards WHERE id=?", (board_id,)).fetchone()
+        if not b:
+            raise HTTPException(404, "板不存在")
+        gate.settle_board(conn, board_id)
         open_miss = conn.execute(
             "SELECT COUNT(*) AS c FROM miss_ledgers WHERE board_id=? AND status='待补'",
             (board_id,),

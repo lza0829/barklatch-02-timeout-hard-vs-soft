@@ -6,6 +6,10 @@ from app.services.common import emit, now_iso
 def seed_if_empty() -> None:
     with db() as conn:
         init_schema(conn)
+        # 已有库也补默认臂，避免老库里缺 timeout_arm 时口径漂移。
+        conn.execute(
+            "INSERT OR IGNORE INTO settings(key, value) VALUES ('timeout_arm', '硬扳')"
+        )
         n = conn.execute("SELECT COUNT(*) AS c FROM boards").fetchone()["c"]
         if n:
             return

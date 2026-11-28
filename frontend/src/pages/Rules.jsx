@@ -4,6 +4,7 @@ import { api } from "../api";
 export default function Rules() {
   const [rows, setRows] = useState([]);
   const [events, setEvents] = useState([]);
+  const [armInfo, setArmInfo] = useState(null);
   const [key, setKey] = useState("reset_window_sec");
   const [value, setValue] = useState("20");
   const [err, setErr] = useState("");
@@ -14,6 +15,7 @@ export default function Rules() {
     try {
       setRows(await api.settings());
       setEvents(await api.events());
+      setArmInfo(await api.arm());
     } catch (e) {
       setErr(String(e.message || e));
     }
@@ -35,10 +37,46 @@ export default function Rules() {
     }
   };
 
+  const switchArm = async (arm) => {
+    setErr("");
+    setMsg("");
+    try {
+      const res = await api.setSetting({ key: "timeout_arm", value: arm });
+      setMsg(`全局臂已切到 ${res.value}；结算动作 ${res.settled?.length || 0} 笔`);
+      await load();
+    } catch (e) {
+      setErr(String(e.message || e));
+    }
+  };
+
   return (
     <div className="page">
       <h1>板规</h1>
-      <p className="sub">默认超时、复位窗长、漏喂是否自动开立。旁读最近事件。</p>
+      <p className="sub">
+        默认超时、复位窗长、漏喂是否自动开立。超时后可否仍开闩全局只贯彻一种臂：切换会立即按新臂结算全部到点板。
+      </p>
+      {armInfo && (
+        <div className="panel">
+          <h3>超时臂（全局唯一）· 当前：{armInfo.arm}</h3>
+          <div className="arm-grid">
+            {armInfo.可选.map((arm) => (
+              <div key={arm} className={`arm-card ${armInfo.arm === arm ? "selected" : ""}`}>
+                <div className="arm-head">{arm}{armInfo.arm === arm ? " · 生效中" : ""}</div>
+                <div className="arm-verdict" style={{ borderTop: "none", paddingTop: 0 }}>
+                  {armInfo.说明[arm]}
+                </div>
+                <button
+                  className={armInfo.arm === arm ? "ghost" : ""}
+                  disabled={armInfo.arm === arm}
+                  onClick={() => switchArm(arm)}
+                >
+                  {armInfo.arm === arm ? "已生效" : `切到${arm}`}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="panel">
         <div className="row">
           <input value={key} onChange={(e) => setKey(e.target.value)} />

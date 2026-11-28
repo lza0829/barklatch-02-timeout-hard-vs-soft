@@ -34,7 +34,10 @@ export default function Miss() {
   return (
     <div className="page">
       <h1>漏喂台账</h1>
-      <p className="sub">扳闩可自动挂待补缺口。关闭后须与对读屏待补投影对齐。</p>
+      <p className="sub">
+        扳闩或挂缺都可自动开立待补缺口。硬扳臂下闩仍在闩上时缺口不得核销，须先恢复；
+        挂缺臂下开闩即可核销，核销后写口仍可按开闩继续。关闭后须与对读屏待补投影对齐。
+      </p>
       <div className="panel">
         <div className="row">
           <button className="ghost" onClick={load}>

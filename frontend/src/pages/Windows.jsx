@@ -21,7 +21,10 @@ export default function Windows() {
   return (
     <div className="page">
       <h1>复位窗</h1>
-      <p className="sub">扳闩后开窗。开窗且禁写时，业务写口应拒写。</p>
+      <p className="sub">
+        扳闩后开窗，开窗且禁写时业务写口拒写。半截脏窗（闩开却残留开窗）会在读时被就地收口，
+        不会假装没看见。
+      </p>
       <div className="panel">
         <div className="row">
           <button className="ghost" onClick={load}>
